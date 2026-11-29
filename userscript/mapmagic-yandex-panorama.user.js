@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MapMagic + Яндекс Панорамы
 // @namespace    mapmagic-yandex-panorama
-// @version      3.0.2
+// @version      3.1.0
 // @description  Слой покрытия Яндекс Панорам в меню слоёв MapMagic и Alt/Option+клик — открыть ближайшую панораму
 // @match        https://mapmagic.app/*
 // @grant        none
@@ -64,9 +64,10 @@
     const y = Math.log(Math.tan(Math.PI / 4 + lat / 2) * Math.pow((1 - E * s) / (1 + E * s), E / 2));
     return (1 - y / Math.PI) / 2 * worldPx;
   }
-  function yandexTileUrl(x, y, z) {
+  // stv — наземные панорамы (линии и точки), sta — воздушные (значки шаров)
+  function yandexTileUrl(layer, x, y, z) {
     const sub = ((x + y) % 4) + 1;
-    return `https://0${sub}.core-stv-renderer.maps.yandex.net/2.x/tiles?l=stv&x=${x}&y=${y}&z=${z}&scale=1&v=1&lang=ru_RU&format=png`;
+    return `https://0${sub}.core-stv-renderer.maps.yandex.net/2.x/tiles?l=${layer}&x=${x}&y=${y}&z=${z}&scale=1&v=1&lang=ru_RU&format=png`;
   }
   function loadImg(url) {
     return new Promise((resolve) => {
@@ -96,15 +97,18 @@
         const tMin = Math.max(0, Math.floor(rows[0] / TILE));
         const tMax = Math.min(n - 1, Math.floor((rows[rows.length - 1] - 0.001) / TILE));
 
+        const count = tMax - tMin + 1;
         const loads = [];
-        for (let t = tMin; t <= tMax; t++) loads.push(loadImg(yandexTileUrl(x, t, z)));
+        for (const layer of ['stv', 'sta']) { // шары рисуем поверх линий
+          for (let t = tMin; t <= tMax; t++) loads.push(loadImg(yandexTileUrl(layer, x, t, z)));
+        }
 
         Promise.all(loads).then((imgs) => {
           const stack = document.createElement('canvas');
           stack.width = TILE;
-          stack.height = TILE * imgs.length;
+          stack.height = TILE * count;
           const sctx = stack.getContext('2d');
-          imgs.forEach((img, i) => { if (img) sctx.drawImage(img, 0, i * TILE); });
+          imgs.forEach((img, i) => { if (img) sctx.drawImage(img, 0, (i % count) * TILE); });
           const base = tMin * TILE;
           for (let i = 0, py = 0; py < TILE; i++, py += STRIP) {
             const sy0 = rows[i] - base;
@@ -209,19 +213,22 @@
   // ---------- 4. Alt/Option+клик → ближайшая панорама ----------
   // Сначала спрашиваем у Яндекса ближайшую точку съёмки: если открыть ссылку
   // с координатами «мимо» панорамы, Яндекс показывает просто карту.
-  const LOCATE = 'https://api-maps.yandex.ru/services/panoramas/1.x/?l=stv&lang=ru_RU&origin=userAction&provider=streetview';
+  const LOCATE = 'https://api-maps.yandex.ru/services/panoramas/1.x/?lang=ru_RU&origin=userAction';
 
-  async function locatePanorama(lat, lng) {
+  // layer: 'stv' — наземные, 'sta' — воздушные (ищутся только совсем рядом с точкой)
+  async function locateLayer(layer, lat, lng) {
+    const provider = layer === 'sta' ? 'airview' : 'streetview';
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 3000);
     try {
-      const r = await fetch(`${LOCATE}&ll=${lng.toFixed(6)},${lat.toFixed(6)}`, { signal: ctrl.signal });
+      const r = await fetch(`${LOCATE}&l=${layer}&provider=${provider}&ll=${lng.toFixed(6)},${lat.toFixed(6)}`, { signal: ctrl.signal });
       const text = await r.text();
       let json = null;
       try { json = JSON.parse(text); } catch (_) { /* «limited» и т.п. */ }
       if (json && json.status === 'success') {
-        const [plng, plat] = json.data.Data.Point.coordinates;
-        return { status: 'found', lat: plat, lng: plng };
+        const d = json.data.Data;
+        const [plng, plat] = d.Point.coordinates;
+        return { status: 'found', lat: plat, lng: plng, id: d.panoramaId, air: layer === 'sta' };
       }
       if (json && json.code === 404) return { status: 'none' };
       return { status: 'unknown' };
@@ -230,6 +237,13 @@
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  // Сначала воздушная (если кликнули по шару), иначе ближайшая наземная
+  async function locatePanorama(lat, lng) {
+    const air = await locateLayer('sta', lat, lng);
+    if (air.status === 'found') return air;
+    return locateLayer('stv', lat, lng);
   }
 
   let toastEl = null;
@@ -248,15 +262,17 @@
   }
 
   let popup = null;
-  function openYandex(lat, lng) {
+  function openYandex(lat, lng, id, air) {
     const ll = `${lng.toFixed(6)},${lat.toFixed(6)}`;
     // Виджет Яндекс Карт (map-widget), а не yandex.ru/maps: новая версия сайта Карт
     // у части пользователей выбрасывает параметры панорамы при загрузке —
     // панорама мелькает и закрывается. Виджет открывает её стабильно и на всё окно.
     const url = 'https://yandex.ru/map-widget/v1/?' + [
       `ll=${ll}`, 'z=17', 'l=stv,sta',
-      `panorama[point]=${ll}`, 'panorama[direction]=0,0', 'panorama[span]=120,60',
-      'panorama[full]=true',
+      `panorama[point]=${ll}`, 'panorama[span]=120,60', 'panorama[full]=true',
+      // воздушную виджет открывает только по id; взгляд — чуть вниз, на местность
+      ...(id ? [`panorama[id]=${id}`] : []),
+      ...(air ? ['panorama[air]=true', 'panorama[direction]=0,-25'] : ['panorama[direction]=0,0']),
     ].join('&');
     const w = Math.round(screen.availWidth * 0.6);
     const h = Math.round(screen.availHeight * 0.7);
@@ -280,7 +296,7 @@
     e.stopImmediatePropagation();
     const { lat, lng } = map.mouseEventToLatLng(e);
     const res = await locatePanorama(lat, lng);
-    if (res.status === 'found') openYandex(res.lat, res.lng);
+    if (res.status === 'found') openYandex(res.lat, res.lng, res.id, res.air);
     else if (res.status === 'none') toast('Рядом нет панорам Яндекса');
     else openYandex(lat, lng); // сервис не ответил — открываем как раньше
   }, true);
