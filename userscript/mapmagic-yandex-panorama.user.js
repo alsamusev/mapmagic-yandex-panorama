@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MapMagic + Яндекс Панорамы
 // @namespace    mapmagic-yandex-panorama
-// @version      3.0.0
+// @version      3.0.1
 // @description  Слой покрытия Яндекс Панорам в меню слоёв MapMagic и Alt/Option+клик — открыть ближайшую панораму
 // @match        https://mapmagic.app/*
 // @grant        none
@@ -18,12 +18,25 @@
 
   // ---------- 1. Находим экземпляр карты Leaflet ----------
   // Он не лежит в глобальной переменной, поэтому ловим его при первом событии карты.
+  // Событие может прийти, пока карта ещё создаётся, поэтому сами ничего с ней
+  // не делаем внутри fire(): только запоминаем, а работаем после whenReady()
+  // и вне текущего стека вызовов. Иначе Leaflet падает и роняет весь MapMagic.
+  const alive = (m) => !!(m && m._container && m._container.isConnected);
+
   function hookLeaflet() {
     if (!window.L || !L.Map) return false;
     if (L.Map.prototype.__ymHooked) return true;
     const origFire = L.Map.prototype.fire;
     L.Map.prototype.fire = function () {
-      if (!map && this._container) { map = this; onMapFound(); }
+      try {
+        // Новая карта (в том числе если MapMagic пересоздал старую)
+        if (this !== map && this._container && !alive(map)) {
+          map = this;
+          coverage = null; // старый слой принадлежал старой карте
+          const m = this;
+          setTimeout(() => m.whenReady(() => setTimeout(() => onMapFound(m), 0)), 0);
+        }
+      } catch (_) { /* наш код не должен ломать карту */ }
       return origFire.apply(this, arguments);
     };
     L.Map.prototype.__ymHooked = true;
@@ -31,7 +44,8 @@
   }
   const wait = setInterval(() => { if (hookLeaflet()) clearInterval(wait); }, 200);
 
-  function onMapFound() {
+  function onMapFound(m) {
+    if (m !== map) return;
     if (localStorage.getItem(STORE_KEY) === '1') setCoverage(true);
   }
 
@@ -115,10 +129,14 @@
 
   const isOn = () => !!(coverage && map && map.hasLayer(coverage));
   function setCoverage(on) {
-    if (!map) return;
-    if (!coverage) coverage = createCoverageLayer();
-    if (on) coverage.addTo(map); else map.removeLayer(coverage);
-    localStorage.setItem(STORE_KEY, on ? '1' : '0');
+    if (!map || !map._loaded) return; // карта ещё не готова — не трогаем
+    try {
+      if (!coverage) coverage = createCoverageLayer();
+      if (on) coverage.addTo(map); else map.removeLayer(coverage);
+      localStorage.setItem(STORE_KEY, on ? '1' : '0');
+    } catch (err) {
+      console.warn('[Яндекс Панорамы] не удалось переключить слой:', err);
+    }
     paintRow();
   }
 
