@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MapMagic + Яндекс Панорамы
 // @namespace    mapmagic-yandex-panorama
-// @version      3.0.1
+// @version      3.0.2
 // @description  Слой покрытия Яндекс Панорам в меню слоёв MapMagic и Alt/Option+клик — открыть ближайшую панораму
 // @match        https://mapmagic.app/*
 // @grant        none
@@ -250,9 +250,13 @@
   let popup = null;
   function openYandex(lat, lng) {
     const ll = `${lng.toFixed(6)},${lat.toFixed(6)}`;
-    const url = 'https://yandex.ru/maps/?' + [
+    // Виджет Яндекс Карт (map-widget), а не yandex.ru/maps: новая версия сайта Карт
+    // у части пользователей выбрасывает параметры панорамы при загрузке —
+    // панорама мелькает и закрывается. Виджет открывает её стабильно и на всё окно.
+    const url = 'https://yandex.ru/map-widget/v1/?' + [
       `ll=${ll}`, 'z=17', 'l=stv,sta',
       `panorama[point]=${ll}`, 'panorama[direction]=0,0', 'panorama[span]=120,60',
+      'panorama[full]=true',
     ].join('&');
     const w = Math.round(screen.availWidth * 0.6);
     const h = Math.round(screen.availHeight * 0.7);
