@@ -161,14 +161,17 @@
 
     const row = photos.cloneNode(true); // React-обработчики не копируются — клик обрабатываем сами
     row.id = ROW_ID;
-    row.title = 'Покрытие Яндекс Панорам (Alt+P). Alt/Option+клик по карте — открыть панораму';
+    row.removeAttribute('title');
 
     // Иконка как у «Панорам», подпись своя
     const icon = pano && pano.querySelector('svg');
     const myIcon = row.querySelector('svg');
     if (icon && myIcon) myIcon.replaceWith(icon.cloneNode(true));
     const label = [...row.querySelectorAll('span')].find((s) => s.textContent.trim() === 'Фотографии');
-    if (label) label.textContent = 'Яндекс';
+    if (label) {
+      label.textContent = 'Яндекс';
+      label.append(createInfoIcon());
+    }
 
     // Состояние переключателя рисует paintRow() инлайн-стилями, поверх классов клона
     const track = row.lastElementChild && row.lastElementChild.firstElementChild;
@@ -179,12 +182,94 @@
     row.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      if (e.target.closest && e.target.closest('.ym-info')) return; // клик по ⓘ слой не переключает
       setCoverage(!isOn());
     });
 
     photos.after(row);
     paintRow();
   }
+
+  // ---------- 3а. Значок ⓘ с подсказкой ----------
+  // Карточка живёт в <body>: строка меню — это <button>, ссылку внутрь кнопки класть нельзя.
+  const REPO_URL = 'https://github.com/alsamusev/mapmagic-yandex-panorama';
+  const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  let infoPop = null;
+  let infoHideTimer = null;
+
+  function injectInfoStyles() {
+    if (document.getElementById('ym-info-style')) return;
+    const st = document.createElement('style');
+    st.id = 'ym-info-style';
+    st.textContent = `
+      .ym-info{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;
+        margin-left:6px;border-radius:50%;border:1.3px solid currentColor;opacity:.45;
+        font:600 9px/1 system-ui,sans-serif;vertical-align:1px;cursor:help;flex:none}
+      .ym-info:hover{opacity:.9}
+      .ym-info-pop{position:fixed;z-index:100001;width:200px;padding:10px 12px;border-radius:10px;
+        background:#fff;color:#25282b;box-shadow:0 4px 18px rgba(0,0,0,.18);
+        font:400 13px/1.4 system-ui,-apple-system,sans-serif;opacity:0;transition:opacity .12s;pointer-events:none}
+      .ym-info-pop.ym-show{opacity:1;pointer-events:auto}
+      .ym-info-pop b{font-weight:600}
+      .ym-info-pop kbd{font:500 11px/1 system-ui,sans-serif;padding:2px 5px;border-radius:4px;background:#f0f1f2}
+      .ym-info-pop a{color:#3d5afe;text-decoration:none}
+      .ym-info-pop a:hover{text-decoration:underline}`;
+    document.head.appendChild(st);
+  }
+
+  function getInfoPop() {
+    if (infoPop) return infoPop;
+    infoPop = document.createElement('div');
+    infoPop.className = 'ym-info-pop';
+    const key = IS_MAC ? '⌥' : 'Alt';
+    infoPop.innerHTML =
+      'Стороннее расширение, не часть MapMagic.<br>' +
+      `<kbd>${key}</kbd>+клик по карте — панорама.<br>` +
+      `<a href="${REPO_URL}" target="_blank" rel="noopener">GitHub →</a>`;
+    infoPop.addEventListener('mouseenter', () => clearTimeout(infoHideTimer));
+    infoPop.addEventListener('mouseleave', hideInfoSoon);
+    document.body.appendChild(infoPop);
+    return infoPop;
+  }
+
+  function showInfo(anchor) {
+    clearTimeout(infoHideTimer);
+    const pop = getInfoPop();
+    const r = anchor.getBoundingClientRect();
+    const panel = document.getElementById('desktop-map-layers-panel');
+    const pr = panel ? panel.getBoundingClientRect() : r;
+    // Слева от панели слоёв, на уровне значка
+    pop.style.top = Math.max(8, r.top + r.height / 2 - 32) + 'px';
+    pop.style.left = Math.max(8, pr.left - 200 - 10) + 'px';
+    pop.classList.add('ym-show');
+  }
+  function hideInfoSoon() {
+    clearTimeout(infoHideTimer);
+    infoHideTimer = setTimeout(() => infoPop && infoPop.classList.remove('ym-show'), 200);
+  }
+
+  function createInfoIcon() {
+    injectInfoStyles();
+    const i = document.createElement('span');
+    i.className = 'ym-info';
+    i.textContent = 'i';
+    i.setAttribute('aria-label', 'О расширении');
+    i.addEventListener('mouseenter', () => showInfo(i));
+    i.addEventListener('mouseleave', hideInfoSoon);
+    i.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (infoPop && infoPop.classList.contains('ym-show')) infoPop.classList.remove('ym-show');
+      else showInfo(i);
+    });
+    return i;
+  }
+
+  document.addEventListener('click', (e) => {
+    if (infoPop && !infoPop.contains(e.target) && !(e.target.closest && e.target.closest('.ym-info'))) {
+      infoPop.classList.remove('ym-show');
+    }
+  });
 
   // Меню перерисовывается React'ом (сворачивание и т.п.) — следим и вставляем строку заново
   let scheduled = false;
