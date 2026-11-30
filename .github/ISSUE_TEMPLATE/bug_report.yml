@@ -1,0 +1,45 @@
+name: Ошибка
+description: Что-то работает не так
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: Что случилось
+      description: Что вы сделали, что ожидали и что получилось на самом деле.
+      placeholder: Alt+клик по карте открывает окно, но панорама не показывается…
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Где на карте
+      description: Ссылка на это место в MapMagic (скопируйте адрес из браузера).
+      placeholder: https://mapmagic.app/plan?pos=55.75%2C37.62%2C15
+  - type: dropdown
+    id: install
+    attributes:
+      label: Как установлено
+      options:
+        - Расширение из zip
+        - Tampermonkey
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Версия расширения
+      description: Видна в `chrome://extensions` или в списке скриптов Tampermonkey.
+      placeholder: 3.1.1
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Браузер и система
+      placeholder: Chrome 158, macOS
+  - type: textarea
+    id: extra
+    attributes:
+      label: Скриншоты, ошибки из консоли
+      description: Если есть. Консоль открывается так: правый клик → «Просмотреть код» → Console.
