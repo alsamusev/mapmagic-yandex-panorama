@@ -1,5 +1,1 @@
 blank_issues_enabled: true
-contact_links:
-  - name: Уязвимость
-    url: https://github.com/alsamusev/mapmagic-yandex-panorama/security/advisories/new
-    about: Сообщите приватно, не через публичный issue.
